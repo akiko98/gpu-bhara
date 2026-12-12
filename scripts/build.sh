@@ -35,6 +35,7 @@ fi
 
 echo "Building control server (Linux and Windows)…"
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$OUT/server/gpubhara-server-linux-amd64" ./cmd/gpubhara-server
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$OUT/server/gpubhara-server-linux-arm64" ./cmd/gpubhara-server
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$OUT/server/gpubhara-server-windows-amd64.exe" ./cmd/gpubhara-server
 
 echo

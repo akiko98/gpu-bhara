@@ -7,6 +7,8 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/x509"
@@ -19,6 +21,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -43,6 +47,10 @@ type Options struct {
 	// DevOTP returns the OTP to the app instead of sending an SMS. STUB until
 	// an SMS gateway (for example a local bulk-SMS provider) is connected.
 	DevOTP bool
+	// HostZipPath is the Windows host app zip without settings. The admin
+	// page offers it with this server's host-config.json added.
+	HostZipPath    string
+	HostConfigJSON []byte
 }
 
 type Server struct {
@@ -87,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /admin", s.adminPage)
 	m.HandleFunc("GET /api/admin/overview", s.withAdmin(s.adminOverview))
 	m.HandleFunc("POST /api/admin/test-credit", s.withAdmin(s.adminTestCredit))
+	m.HandleFunc("GET /api/admin/host-package", s.withAdmin(s.adminHostPackage))
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintln(w, "GPU Bhara control server. Admin page: /admin")
@@ -708,6 +717,8 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].CreatedAt.Before(nodes[j].CreatedAt) })
 	sort.Slice(accounts, func(i, j int) bool { return accounts[i].CreatedAt.Before(accounts[j].CreatedAt) })
 	out["nodes"], out["accounts"], out["server_time"], out["dev_otp"] = nodes, accounts, now, s.Opts.DevOTP
+	_, zipErr := os.Stat(s.Opts.HostZipPath)
+	out["host_package"] = zipErr == nil && len(s.Opts.HostConfigJSON) > 0
 	if s.Opts.DevOTP {
 		codes := map[string]string{}
 		s.mu.Lock()
@@ -787,4 +798,52 @@ func randInt(n int64) (int64, error) {
 		return 0, err
 	}
 	return v.Int64(), nil
+}
+
+// adminHostPackage serves the host app zip with this server's
+// host-config.json added, ready to send to a host.
+func (s *Server) adminHostPackage(w http.ResponseWriter, r *http.Request) {
+	if len(s.Opts.HostConfigJSON) == 0 {
+		writeErr(w, 404, "no host config yet")
+		return
+	}
+	var buf bytes.Buffer
+	if err := BuildHostPackage(s.Opts.HostZipPath, s.Opts.HostConfigJSON, &buf); err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="GPUBhara-Host.zip"`)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// BuildHostPackage copies the zip at src and adds host-config.json inside its
+// top folder (or at the root if it has none).
+func BuildHostPackage(src string, config []byte, dst io.Writer) error {
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		return fmt.Errorf("host app zip not found at %s", src)
+	}
+	defer zr.Close()
+	zw := zip.NewWriter(dst)
+	prefix := ""
+	for _, f := range zr.File {
+		if path.Base(f.Name) == "host-config.json" {
+			continue // replaced below
+		}
+		if prefix == "" && f.FileInfo().IsDir() && strings.Count(strings.TrimSuffix(f.Name, "/"), "/") == 0 {
+			prefix = f.Name
+		}
+		if err := zw.Copy(f); err != nil {
+			return err
+		}
+	}
+	fw, err := zw.CreateHeader(&zip.FileHeader{Name: prefix + "host-config.json", Method: zip.Deflate, Modified: time.Now()})
+	if err != nil {
+		return err
+	}
+	if _, err := fw.Write(config); err != nil {
+		return err
+	}
+	return zw.Close()
 }

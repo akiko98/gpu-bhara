@@ -1,12 +1,15 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/akiko98/gpu-bhara/internal/api"
@@ -121,5 +124,33 @@ func TestSignupEnrolHeartbeat(t *testing.T) {
 	mtls.CloseIdleConnections()
 	if code := post(client(&nodeCert), "/agent/v1/heartbeat", "", api.Heartbeat{}, nil); code != 403 {
 		t.Fatalf("old cert still accepted: %d", code)
+	}
+}
+
+func TestBuildHostPackage(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "in.zip")
+	f, _ := os.Create(src)
+	zw := zip.NewWriter(f)
+	zw.Create("GPUBhara-Host-0.1.0/")
+	w, _ := zw.Create("GPUBhara-Host-0.1.0/GPU Bhara Host.exe")
+	w.Write([]byte("exe"))
+	zw.Close()
+	f.Close()
+
+	var out bytes.Buffer
+	if err := BuildHostPackage(src, []byte(`{"server_url":"https://x:1"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	want := "GPUBhara-Host-0.1.0/host-config.json"
+	if len(names) != 3 || names[2] != want {
+		t.Fatalf("got %v", names)
 	}
 }

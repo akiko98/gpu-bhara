@@ -32,6 +32,8 @@ func main() {
 	dataDir := flag.String("data", "./server-data", "folder for the CA, state and host-config.json")
 	hosts := flag.String("public-host", "", "comma-separated IP addresses or DNS names hosts use to reach this server (required)")
 	devOTP := flag.Bool("dev-otp", false, "TEST ONLY: show sign-up codes in the app and on the admin page instead of sending SMS (no SMS gateway yet)")
+	publicPort := flag.String("public-port", "", "port hosts connect to, when it differs from -addr (for example behind a tunnel)")
+	hostZip := flag.String("host-zip", "", "the Windows host app zip (without settings) to offer on the admin page; default: GPUBhara-Host.zip in the data folder")
 	resetAdmin := flag.Bool("reset-admin-token", false, "print a new admin token and exit")
 	flag.Parse()
 
@@ -46,7 +48,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("state: %v", err)
 	}
-	srv := server.New(ca, st, server.Options{DevOTP: *devOTP})
+	if *hostZip == "" {
+		*hostZip = filepath.Join(*dataDir, "GPUBhara-Host.zip")
+	}
+	srv := server.New(ca, st, server.Options{DevOTP: *devOTP, HostZipPath: *hostZip})
 
 	if *resetAdmin {
 		tok, err := srv.ResetAdminToken()
@@ -78,12 +83,16 @@ func main() {
 		log.Fatal(err)
 	}
 	port := (*addr)[strings.LastIndex(*addr, ":")+1:]
+	if *publicPort != "" {
+		port = *publicPort
+	}
 	cfg := hostcfg.Config{ServerURL: fmt.Sprintf("https://%s:%s", hostURLPart(hostList[0]), port), ServerCAPEM: string(ca.CertPEM)}
 	cfgPath := filepath.Join(*dataDir, hostcfg.ConfigFileName)
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := os.WriteFile(cfgPath, b, 0o644); err != nil {
 		log.Fatal(err)
 	}
+	srv.Opts.HostConfigJSON = b
 
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.Cert)
