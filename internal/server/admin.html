@@ -34,6 +34,11 @@
     <span id="loginErr" class="err"></span>
   </div>
   <div id="app" hidden>
+    <div class="card" id="pkgCard">
+      <h2>Host app to send to your host</h2>
+      <p class="muted" id="pkgText">This zip has the app with this server's settings inside. Send it to the host (WhatsApp, Google Drive…). They unzip it and double-click <b>GPU Bhara Host.exe</b>.</p>
+      <button id="pkgBtn">Download GPUBhara-Host.zip</button> <span id="pkgErr" class="err"></span>
+    </div>
     <div class="card"><h2>Host PCs</h2><div id="nodes"></div></div>
     <div class="card"><h2>Accounts</h2><div id="accounts"></div></div>
     <div class="card" id="otpCard" hidden><h2>Pending sign-up codes (dev OTP mode)</h2><div id="otps"></div></div>
@@ -83,6 +88,8 @@ async function refresh() {
     const acc = o.accounts || [];
     $('accounts').innerHTML = acc.length ? '<table><tr><th>Name</th><th>Phone</th><th>District</th><th>Joined</th><th>Payout account</th></tr>' +
       acc.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.phone)}</td><td>${esc(a.district)}</td><td>${new Date(a.created_at).toLocaleString()}</td><td>${a.payout ? esc(a.payout.kind + ' ' + a.payout.account) : '-'}</td></tr>`).join('') + '</table>' : '<p class="muted">No accounts yet.</p>';
+    $('pkgBtn').disabled = !o.host_package;
+    if (!o.host_package) $('pkgText').textContent = 'The host app zip is not on this server yet. Run the setup script again, or build it with scripts/build.sh and put it in the data folder as GPUBhara-Host.zip.';
     $('otpCard').hidden = !o.dev_otp;
     const codes = Object.entries(o.pending_otps || {});
     $('otps').innerHTML = codes.length ? codes.map(([p, c]) => `<div>${esc(p)}: <code>${esc(c)}</code></div>`).join('') : '<p class="muted">None.</p>';
@@ -91,6 +98,16 @@ async function refresh() {
     if (token) $('loginErr').textContent = e.message;
   }
 }
+$('pkgBtn').onclick = async () => {
+  $('pkgErr').textContent = '';
+  try {
+    const r = await fetch('/api/admin/host-package', {headers: {'Authorization': 'Bearer ' + token}});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a'); a.href = url; a.download = 'GPUBhara-Host.zip'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { $('pkgErr').textContent = 'Failed: ' + e.message; }
+};
 $('go').onclick = () => { token = $('tok').value.trim(); sessionStorage.setItem('adminToken', token); refresh(); };
 $('tok').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
 if (token) refresh();

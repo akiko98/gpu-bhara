@@ -1,0 +1,39 @@
+# Publishes ready-made downloads on every change to main, so the setup
+# scripts can fetch them from
+# https://github.com/akiko98/gpu-bhara/releases/latest/download/<file>
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build
+        run: |
+          VERSION="0.1.${{ github.run_number }}" scripts/build.sh
+          mkdir upload
+          cp dist/GPUBhara-Host-*.zip upload/GPUBhara-Host.zip
+          cp dist/server/* upload/
+          cp scripts/setup-server.sh scripts/start-test-server.ps1 upload/
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${{ github.run_number }}" upload/* \
+            --title "Test build 0.1.${{ github.run_number }}" \
+            --notes "Automatic test build from main (${{ github.sha }}). Not code-signed." \
+            --latest

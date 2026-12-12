@@ -1,5 +1,10 @@
 # Testing the host app with a real host
 
+> **Easiest way:** follow [start-test-server.md](start-test-server.md). One
+> line sets up the server, on your own Windows PC or on a rented VPS, and the
+> admin page gives you the host's zip with the settings already inside.
+> The rest of this page is the manual way and what to watch during the test.
+
 This is the checklist for running the first test: you run a small control
 server, give the host a zip file, and watch their PC check in.
 

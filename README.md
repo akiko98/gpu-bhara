@@ -17,6 +17,7 @@ default numbers to review.
 
 ## Quick start
 
+- Start the test server in one step: [docs/start-test-server.md](docs/start-test-server.md)
 - Running a test with a host: [docs/testing-with-a-host.md](docs/testing-with-a-host.md)
 - What the host reads: [docs/README-FIRST.txt](docs/README-FIRST.txt)
 
