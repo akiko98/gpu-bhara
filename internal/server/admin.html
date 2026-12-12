@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Bhara control server</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#17202a; --muted:#5d6b7a; --line:#e2e6eb; --ok:#127a43; --warn:#a35c00; --bad:#b42318; --accent:#0b6e4f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:14px 24px; display:flex; gap:16px; align-items:center; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  main { padding:20px 24px; max-width:1200px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; background:#eef1f4; }
+  .available { background:#dff3e8; color:var(--ok); } .offline { background:#fde7e5; color:var(--bad); } .idle { background:#eef1f4; }
+  input, button { font:inherit; padding:6px 10px; border-radius:6px; border:1px solid var(--line); }
+  button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  .muted { color:var(--muted); } .err { color:var(--bad); }
+  code { background:#eef1f4; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header><h1>GPU Bhara · control server (test)</h1><span id="time" class="muted" style="color:#d6efe6"></span></header>
+<main>
+  <div class="card" id="login">
+    <h2>Admin token</h2>
+    <p class="muted">The token was printed when the server started for the first time (run with <code>-reset-admin-token</code> to make a new one).</p>
+    <input id="tok" type="password" size="50" placeholder="admin token"> <button id="go">Open</button>
+    <span id="loginErr" class="err"></span>
+  </div>
+  <div id="app" hidden>
+    <div class="card"><h2>Host PCs</h2><div id="nodes"></div></div>
+    <div class="card"><h2>Accounts</h2><div id="accounts"></div></div>
+    <div class="card" id="otpCard" hidden><h2>Pending sign-up codes (dev OTP mode)</h2><div id="otps"></div></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token = sessionStorage.getItem('adminToken') || '';
+async function call(path, opts = {}) {
+  const r = await fetch(path, {...opts, headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+function ago(t) {
+  if (!t) return 'never';
+  const s = Math.round((Date.now() - new Date(t)) / 1000);
+  if (s < 60) return s + ' s ago'; if (s < 3600) return Math.round(s/60) + ' min ago'; return Math.round(s/3600) + ' h ago';
+}
+function gpuOf(n) {
+  try { const g = (n.hardware && n.hardware.gpus) || []; return g.map(x => `${x.name} (${Math.round(x.vram_mb/1024)} GB)`).join(', '); } catch { return ''; }
+}
+function netOf(n) {
+  const x = n.hardware && n.hardware.network; if (!x) return '';
+  return `${Math.round(x.download_mbps)}/${Math.round(x.upload_mbps)} Mbps, ${Math.round(x.latency_ms)} ms`;
+}
+async function refresh() {
+  try {
+    const o = await call('/api/admin/overview');
+    $('login').hidden = true; $('app').hidden = false;
+    $('time').textContent = 'server time ' + new Date(o.server_time).toLocaleString();
+    const nodes = o.nodes || [];
+    $('nodes').innerHTML = nodes.length ? `<table><tr><th>PC</th><th>Host</th><th>State</th><th>Wants</th><th>Last heartbeat</th><th>GPU</th><th>Tier</th><th>Network</th><th>GPU temp</th><th>Agent</th><th></th></tr>` +
+      nodes.map(n => {
+        const b = n.last_beat || {}; const t = (b.gpus || []).map(g => g.temp_c ? g.temp_c + '°C ' + Math.round(g.util_percent||0) + '%' : '').join(' ');
+        return `<tr><td>${esc(n.hostname)}<br><span class="muted">${esc(n.id)}</span></td><td>${esc(n.account)}<br><span class="muted">${esc(n.phone)}</span></td>
+        <td><span class="pill ${esc(n.state)}">${esc(n.state)}</span></td><td>${esc(n.desired_state)}</td><td>${ago(n.last_heartbeat)}<br><span class="muted">${esc(n.last_ip)}</span></td>
+        <td>${esc(gpuOf(n))}</td><td>${esc(n.tier || '-')}${n.eligible ? '' : ' <span class="muted">(not eligible)</span>'}</td><td>${esc(netOf(n))}</td><td>${esc(t)}</td><td>${esc(b.agent_version)}</td>
+        <td><button data-node="${esc(n.id)}">+60 min test credit</button></td></tr>`;
+      }).join('') + '</table>' : '<p class="muted">No host PC has connected yet.</p>';
+    document.querySelectorAll('button[data-node]').forEach(btn => btn.onclick = async () => {
+      btn.disabled = true;
+      try { const le = await call('/api/admin/test-credit', {method:'POST', body: JSON.stringify({node_id: btn.dataset.node, minutes: 60})}); btn.textContent = 'Added Tk ' + le.amount_bdt; }
+      catch (e) { btn.textContent = 'Failed: ' + e.message; }
+    });
+    const acc = o.accounts || [];
+    $('accounts').innerHTML = acc.length ? '<table><tr><th>Name</th><th>Phone</th><th>District</th><th>Joined</th><th>Payout account</th></tr>' +
+      acc.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.phone)}</td><td>${esc(a.district)}</td><td>${new Date(a.created_at).toLocaleString()}</td><td>${a.payout ? esc(a.payout.kind + ' ' + a.payout.account) : '-'}</td></tr>`).join('') + '</table>' : '<p class="muted">No accounts yet.</p>';
+    $('otpCard').hidden = !o.dev_otp;
+    const codes = Object.entries(o.pending_otps || {});
+    $('otps').innerHTML = codes.length ? codes.map(([p, c]) => `<div>${esc(p)}: <code>${esc(c)}</code></div>`).join('') : '<p class="muted">None.</p>';
+  } catch (e) {
+    $('login').hidden = false; $('app').hidden = true;
+    if (token) $('loginErr').textContent = e.message;
+  }
+}
+$('go').onclick = () => { token = $('tok').value.trim(); sessionStorage.setItem('adminToken', token); refresh(); };
+$('tok').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+if (token) refresh();
+setInterval(() => { if (token) refresh(); }, 5000);
+</script>
+</body>
+</html>
